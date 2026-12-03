@@ -7,6 +7,7 @@ import { uploadUrlSchema } from "@commune/shared";
 import { env } from "./config/env.js";
 import { logger } from "./config/logger.js";
 import { asyncHandler } from "./utils/errors.js";
+import { resolveRequestId } from "./utils/requestId.js";
 import { errorHandler, notFoundHandler } from "./middleware/error.js";
 import { blockAiBots, noStore, originGuard } from "./middleware/security.js";
 import { globalLimiter } from "./middleware/rateLimit.js";
@@ -18,6 +19,9 @@ export function createApp() {
   const app = express();
 
   app.disable("x-powered-by");
+  // Weak ETags on every body, so an unchanged public list is answered with 304 and no body
+  // when the client sends its ETag back. This is Express's default, set here so it is not lost.
+  app.set("etag", "weak");
   // Needed for correct client IPs (rate limiting) behind reverse proxies. Set TRUST_PROXY to
   // the number of proxies in front of the API (2 for a Vercel rewrite in front of Render).
   app.set("trust proxy", env.TRUST_PROXY);
@@ -27,6 +31,7 @@ export function createApp() {
   app.use(
     pinoHttp({
       logger,
+      genReqId: (req) => resolveRequestId(req.headers["x-request-id"]),
       serializers: {
         req: (req: { id?: unknown; method?: string; url?: string }) => ({
           id: req.id,
@@ -49,6 +54,11 @@ export function createApp() {
     }),
   );
   app.use(cors({ origin: env.CLIENT_ORIGIN, credentials: true }));
+  // API responses are data, not pages: keep them out of search indexes.
+  app.use("/api", (_req, res, next) => {
+    res.set("X-Robots-Tag", "noindex, nofollow");
+    next();
+  });
   app.use(blockAiBots);
   app.use(globalLimiter);
 
@@ -58,7 +68,7 @@ export function createApp() {
     app.get("/uploads/:file", (req, res) => {
       const file = req.params.file ?? "";
       if (!uploadUrlSchema.safeParse(`/uploads/${file}`).success) {
-        res.status(404).json({ error: "Not found" });
+        res.status(404).json({ error: "Not found", code: "NOT_FOUND" });
         return;
       }
       res.set("Cache-Control", "public, max-age=2592000, immutable");
