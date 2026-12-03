@@ -20,7 +20,9 @@ import { PageSkeleton } from "./components/Skeleton";
 import LowercaseUsername from "./components/LowercaseUsername";
 import { prefetchLikelyRoutes } from "./lib/prefetch";
 import ShortcutsDialog from "./components/ShortcutsDialog";
+import ScrollRestorer from "./components/ScrollRestorer";
 import { handleShortcutKey } from "./lib/shortcuts";
+import { applyRobotsMeta } from "./lib/indexing";
 
 const PostPage = lazy(() => import("./pages/PostPage"));
 const LoginPage = lazy(() => import("./pages/LoginPage"));
@@ -34,6 +36,7 @@ const VerifyEmailPage = lazy(() => import("./pages/VerifyEmailPage"));
 const SearchPage = lazy(() => import("./pages/SearchPage"));
 const CommunitiesPage = lazy(() => import("./pages/CommunitiesPage"));
 const CommunityPage = lazy(() => import("./pages/CommunityPage"));
+const CommunityMembersPage = lazy(() => import("./pages/CommunityMembersPage"));
 const PlusPage = lazy(() => import("./pages/PlusPage"));
 const InsightsPage = lazy(() => import("./pages/InsightsPage"));
 const MessagesPage = lazy(() => import("./pages/MessagesPage"));
@@ -45,6 +48,7 @@ const TermsPage = lazy(() => import("./pages/TermsPage"));
 const ContactPage = lazy(() => import("./pages/ContactPage"));
 const ResetPasswordPage = lazy(() => import("./pages/ResetPassword"));
 const HelpPage = lazy(() => import("./pages/HelpPage"));
+const NotFoundPage = lazy(() => import("./pages/NotFoundPage"));
 
 const TITLES: Record<string, string> = {
   "/": "Commune: an open source community platform",
@@ -63,6 +67,7 @@ const TITLES: Record<string, string> = {
   "/register": "Sign up",
   "/forgot-password": "Forgot password",
   "/reset-password": "Reset password",
+  "/verify-email": "Verify email",
   "/admin": "Admin",
   "/settings": "Settings",
   "/saved": "Saved",
@@ -89,8 +94,9 @@ function RouteMeta() {
             ? "Messages"
             : pathname.startsWith("/posts/")
               ? "Post"
-              : "Commune");
-    setBaseTitle(pathname === "/" ? name : `${name} · Commune`);
+              : "Page not found");
+    applyRouteMeta(pathname, name);
+    applyRobotsMeta(pathname);
 
     let link = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
     if (!link) {
@@ -210,6 +216,14 @@ function AppRoutes() {
           }
         />
         <Route
+          path="/c/:slug/members"
+          element={
+            <Protected>
+              <CommunityMembersPage />
+            </Protected>
+          }
+        />
+        <Route
           path="/c/:slug"
           element={
             <Protected>
@@ -262,7 +276,7 @@ function AppRoutes() {
             </Protected>
           }
         />
-        <Route path="*" element={<Navigate to="/" replace />} />
+        <Route path="*" element={<NotFoundPage />} />
       </Routes>
     </Suspense>
   );
@@ -334,8 +348,8 @@ export default function App() {
   const wide = pathname.startsWith("/messages");
 
   const skip = (
-    <a href="#main" className="skip-link">
-      Skip to content
+    <a href="#main" className="skip-link" onClick={() => document.getElementById("main")?.focus()}>
+      Skip to main content
     </a>
   );
 
@@ -344,6 +358,7 @@ export default function App() {
       <>
         {skip}
         <RouteMeta />
+        <ScrollRestorer />
         <PwaBanner />
         <CookieNotice />
         <div className="auth-split">
@@ -363,6 +378,7 @@ export default function App() {
     <>
       {skip}
       <RouteMeta />
+      <ScrollRestorer />
       <Header />
       <VerifyBanner />
       <BadgeSync />
@@ -380,4 +396,30 @@ export default function App() {
       <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
     </>
   );
+}
+
+const DEFAULT_DESCRIPTION =
+  "Commune is an open source community platform. Share posts, follow people and join the conversation.";
+
+const DESCRIPTIONS: Record<string, string> = {
+  "/explore": "Explore posts, people and communities on Commune, and find conversations to join.",
+  "/news":
+    "Read the latest news on Commune, with topics for technology, world, business, science and sport.",
+  "/contact": "Contact the Commune team, report a problem or ask a question.",
+  "/privacy": "Read Commune's privacy policy and how your data is handled.",
+  "/terms": "Read Commune's terms of use.",
+  "/register": "Create a Commune account to share posts, follow people and join communities.",
+};
+
+/** Sets the page title and meta description for a route, restoring the default description. */
+function applyRouteMeta(pathname: string, name: string) {
+  setBaseTitle(pathname === "/" ? name : `${name} · Commune`);
+  const description = DESCRIPTIONS[pathname] ?? DEFAULT_DESCRIPTION;
+  let meta = document.querySelector<HTMLMetaElement>('meta[name="description"]');
+  if (!meta) {
+    meta = document.createElement("meta");
+    meta.name = "description";
+    document.head.appendChild(meta);
+  }
+  meta.content = description;
 }
