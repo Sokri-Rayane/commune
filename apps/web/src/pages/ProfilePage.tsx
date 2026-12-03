@@ -12,10 +12,11 @@ import { useBanUser, useUnbanUser } from "../hooks/useModeration";
 import { useAvatarAllowance, useProfilePhoto } from "../hooks/useProfilePhoto";
 import { useProfile, useToggleFollow, useUpdateProfile, useUserPosts } from "../hooks/useSocial";
 import { useRemoveBlock, useSetBlock } from "../hooks/useBlocks";
+import { formatCount } from "../lib/format";
 import { hueFor } from "../lib/hue";
+import { shareContent } from "../lib/share";
 import { useAuth } from "../store/auth";
-
-const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+import { BIO_MAX_LENGTH } from "@commune/shared";
 
 export default function ProfilePage() {
   const { username = "" } = useParams();
@@ -32,6 +33,12 @@ export default function ProfilePage() {
   const photo = useProfilePhoto(allowance.data);
   const [editing, setEditing] = useState(false);
   const [bio, setBio] = useState("");
+
+  const bioRemaining = BIO_MAX_LENGTH - bio.length;
+
+  const bioCountState = bioRemaining <= 0 ? "at-limit" : bioRemaining <= 20 ? "near" : "normal";
+
+  const bioCountHint = bioRemaining <= 20 ? `${bioRemaining} characters remaining.` : "";
 
   if (profile.isLoading) return <ProfileSkeleton />;
   if (profile.isError || !profile.data) return <p className="error center">User not found.</p>;
@@ -58,6 +65,27 @@ export default function ProfilePage() {
     update.mutate({ bio }, { onSuccess: () => setEditing(false) });
   };
 
+  const shareProfile = () => {
+    const profilePath = `/u/${p.username}`;
+    void shareContent({
+      title: `@${p.username} on Commune`,
+      url: `${window.location.origin}${profilePath}`,
+      to: profilePath,
+      copiedBody: "Share this profile with anyone.",
+    });
+  };
+
+  const shareButton = (
+    <button
+      type="button"
+      className="btn btn-outline"
+      onClick={shareProfile}
+      aria-label={`Share @${p.username}'s profile`}
+    >
+      <Icon name="share" size={18} /> Share
+    </button>
+  );
+
   const joined = new Date(p.createdAt).toLocaleDateString("en", { month: "long", year: "numeric" });
 
   return (
@@ -78,9 +106,12 @@ export default function ProfilePage() {
             <div className="profile-actions">
               {isMe ? (
                 !editing && (
-                  <button className="btn btn-outline" onClick={startEditing}>
-                    Edit profile
-                  </button>
+                  <>
+                    <button className="btn btn-outline" onClick={startEditing}>
+                      Edit profile
+                    </button>
+                    {shareButton}
+                  </>
                 )
               ) : (
                 <>
@@ -97,6 +128,7 @@ export default function ProfilePage() {
                   >
                     <Icon name="mail" size={18} /> Message
                   </Link>
+                  {shareButton}
 
                   {p.blockKind ? (
                     <button
@@ -143,14 +175,24 @@ export default function ProfilePage() {
           {editing ? (
             <form onSubmit={save} className="profile-edit">
               <textarea
+                id="profile-bio"
                 value={bio}
                 onChange={(e) => setBio(e.target.value)}
-                maxLength={160}
+                maxLength={BIO_MAX_LENGTH}
                 rows={3}
                 placeholder="Tell the community about yourself"
+                aria-describedby="profile-bio-count"
               />
               <div className="composer-footer">
-                <span className="muted">{bio.length}/160</span>
+                <span
+                  id="profile-bio-count"
+                  className={`composer-count composer-count--${bioCountState}`}
+                >
+                  {bio.length}/{BIO_MAX_LENGTH}
+                  <span className="sr-only" aria-live="polite">
+                    {bioCountHint}
+                  </span>
+                </span>
                 <span className="row">
                   <button type="button" className="btn btn-ghost" onClick={() => setEditing(false)}>
                     Done
@@ -204,7 +246,7 @@ export default function ProfilePage() {
         <dl className="profile-stats">
           <div>
             <dt>Posts</dt>
-            <dd>{compact.format(p.postCount ?? 0)}</dd>
+            <dd>{formatCount(p.postCount ?? 0)}</dd>
           </div>
           <div>
             <dt>
@@ -214,7 +256,7 @@ export default function ProfilePage() {
                 <Link to={`/u/${p.username}/followers`}>Followers</Link>
               )}
             </dt>
-            <dd>{compact.format(p.followerCount)}</dd>
+            <dd>{formatCount(p.followerCount)}</dd>
           </div>
           <div>
             <dt>
@@ -224,7 +266,7 @@ export default function ProfilePage() {
                 <Link to={`/u/${p.username}/following`}>Following</Link>
               )}
             </dt>
-            <dd>{compact.format(p.followingCount)}</dd>
+            <dd>{formatCount(p.followingCount)}</dd>
           </div>
         </dl>
 

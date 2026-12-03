@@ -1,3 +1,5 @@
+import BackToTop from "./BackToTop";
+import Icon from "./Icon";
 import PostCard from "./PostCard";
 import { PostListSkeleton } from "./Skeleton";
 import { useLoadMoreOnVisible } from "../hooks/useInfiniteScroll";
@@ -20,7 +22,6 @@ export default function PostList({
     () => void fetchNextPage(),
     hasNextPage && !isFetchingNextPage && !isError,
   );
-
   return (
     <>
       {query.isLoading && <PostListSkeleton />}
@@ -40,6 +41,13 @@ export default function PostList({
           Load more
         </button>
       )}
+      {query.isSuccess && posts.length > 0 && !hasNextPage && (
+        <p className="muted center feed-end" role="status">
+          <Icon name="check" size={16} />
+          <span>{"You're all caught up"}</span>
+        </p>
+      )}
+      <BackToTop />
     </>
   );
 }

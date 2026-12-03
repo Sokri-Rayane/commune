@@ -4,6 +4,7 @@ import js from "@eslint/js";
 import tseslint from "typescript-eslint";
 import reactHooks from "eslint-plugin-react-hooks";
 import globals from "globals";
+import jsxA11y from "eslint-plugin-jsx-a11y-x";
 
 export default [
   {
@@ -47,6 +48,17 @@ export default [
     },
   },
 
+  // Web app: JSX accessibility rules.
+  {
+    files: ["apps/web/**/*.tsx"],
+    plugins: {
+      "jsx-a11y-x": jsxA11y,
+    },
+    rules: {
+      ...jsxA11y.configs.recommended.rules,
+    },
+  },
+
   // Servers, shared code and scripts: Node globals.
   {
     files: [
@@ -54,6 +66,7 @@ export default [
       "apps/realtime/**",
       "packages/**",
       ".github/scripts/**",
+      "scripts/**",
       "apps/web/scripts/**",
       "apps/web/*.config.{ts,js,mjs}",
       "e2e/**",

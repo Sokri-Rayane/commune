@@ -1,7 +1,7 @@
 import mongoose from "mongoose";
 import type { Request, Response } from "express";
 import { FREE_POST_LENGTH } from "@commune/shared";
-import type { Page, PostDTO } from "@commune/shared";
+import type { CommentDTO, Page, PostDTO } from "@commune/shared";
 import { Comment } from "../models/Comment.js";
 import { Follow } from "../models/Follow.js";
 import { Community } from "../models/Community.js";
@@ -71,6 +71,23 @@ async function withViewer(userId: string, post: PopulatedPost, liked: Set<string
   );
 }
 
+/**
+ * List queries leave out the paid text: up to 5,000 characters per post that a locked post would
+ * load only to throw away. It is fetched afterwards for the few posts the viewer may read.
+ */
+export const WITHOUT_PREMIUM = "-premiumContent";
+
+/** Fills in `premiumContent` for the paid posts in `unlocked` (the viewer's own or bought ones). */
+async function attachPremiumContent(posts: PopulatedPost[], unlocked: Set<string>): Promise<void> {
+  const readable = posts.filter((p) => p.priceCents != null && unlocked.has(p._id.toString()));
+  if (readable.length === 0) return;
+  const rows = await Post.find({ _id: { $in: readable.map((p) => p._id) } })
+    .select("premiumContent")
+    .lean();
+  const textById = new Map(rows.map((r) => [r._id.toString(), r.premiumContent ?? null]));
+  for (const p of readable) p.premiumContent = textById.get(p._id.toString()) ?? null;
+}
+
 /** Turns loaded posts into DTOs for one viewer (likes and paid-content access included). */
 export async function presentPosts(userId: string, posts: PopulatedPost[]): Promise<PostDTO[]> {
   const ids = posts.map((p) => p._id);
@@ -79,6 +96,7 @@ export async function presentPosts(userId: string, posts: PopulatedPost[]): Prom
     unlockedPostIds(userId, posts),
     bookmarkedSet(userId, ids),
   ]);
+  await attachPremiumContent(posts, unlocked);
   return posts.map((p) => {
     const key = p._id.toString();
     return toPostDTO(p, liked.has(key), unlocked.has(key) || p.priceCents == null, saved.has(key));
@@ -93,12 +111,27 @@ export async function sendPostPage(
   req: Request,
   res: Response,
   baseFilter: Record<string, unknown>,
+  pinnedId: mongoose.Types.ObjectId | null = null,
 ) {
   const { cursor, limit } = (res.locals as { query: { cursor?: string; limit: number } }).query;
   if (cursor && !mongoose.isValidObjectId(cursor)) throw badRequest("Invalid cursor");
 
-  const filter = cursor ? { ...baseFilter, _id: { $lt: cursor } } : baseFilter;
+  // A pinned post is shown once, first, on the first page only, so the rest of the list leaves it out.
+  const idFilter = {
+    ...(cursor ? { $lt: cursor } : {}),
+    ...(pinnedId ? { $ne: pinnedId } : {}),
+  };
+  const filter = Object.keys(idFilter).length > 0 ? { ...baseFilter, _id: idFilter } : baseFilter;
+  const pinned =
+    pinnedId && !cursor
+      ? ((await Post.findOne({ ...baseFilter, _id: pinnedId })
+          .select(WITHOUT_PREMIUM)
+          .populate("author", AUTHOR_FIELDS)
+          .populate("community", COMMUNITY_FIELDS)
+          .lean()) as unknown as PopulatedPost | null)
+      : null;
   const rows = (await Post.find(filter)
+    .select(WITHOUT_PREMIUM)
     .sort({ _id: -1 })
     .limit(limit + 1)
     .populate("author", AUTHOR_FIELDS)
@@ -107,21 +140,23 @@ export async function sendPostPage(
 
   const hasMore = rows.length > limit;
   const posts = hasMore ? rows.slice(0, limit) : rows;
-  const ids = posts.map((p) => p._id);
-  const [liked, saved] = await Promise.all([
+  const shown = pinned ? [pinned, ...posts] : posts;
+  const ids = shown.map((p) => p._id);
+  const [liked, saved, unlocked] = await Promise.all([
     likedSet(req.userId!, ids),
     bookmarkedSet(req.userId!, ids),
+    unlockedPostIds(req.userId!, shown),
   ]);
-
-  const unlocked = await unlockedPostIds(req.userId!, posts);
+  await attachPremiumContent(shown, unlocked);
   const body: Page<PostDTO> = {
-    items: posts.map((p) => {
+    items: shown.map((p) => {
       const key = p._id.toString();
       return toPostDTO(
         p,
         liked.has(key),
         unlocked.has(key) || p.priceCents == null,
         saved.has(key),
+        p === pinned,
       );
     }),
     nextCursor: hasMore ? (posts[posts.length - 1]?._id.toString() ?? null) : null,
@@ -179,6 +214,10 @@ export async function createPost(req: Request, res: Response) {
     community: communityId,
     content: req.body.content,
     imageUrl: req.body.imageUrl ?? null,
+    // A size is kept only with an image, and only as a pair.
+    ...(req.body.imageUrl && req.body.imageWidth && req.body.imageHeight
+      ? { imageWidth: req.body.imageWidth, imageHeight: req.body.imageHeight }
+      : {}),
     priceCents: req.body.priceCents ?? null,
     premiumContent: req.body.priceCents != null ? req.body.premiumContent : null,
   });
@@ -235,6 +274,27 @@ export async function deletePost(req: Request, res: Response) {
 
   await removePost(id, req.userId);
   res.status(204).end();
+}
+
+/**
+ * Pins one of the signed-in person's own posts to the top of their profile, replacing the one
+ * pinned before. Only the author can pin, and pinning an already pinned post changes nothing.
+ */
+export async function pinPost(req: Request, res: Response) {
+  const id = param(req, "id");
+  const post = await Post.findById(id).select("author").lean();
+  if (!post) throw notFound("Post not found");
+  if (post.author.toString() !== req.userId) throw forbidden("You can only pin your own posts");
+  await User.updateOne({ _id: req.userId }, { $set: { pinnedPost: post._id } });
+  res.json({ pinned: true });
+}
+
+/** Removes the pin, but only if it is this post, so a stale tab cannot unpin a different one. */
+export async function unpinPost(req: Request, res: Response) {
+  const id = param(req, "id");
+  if (!mongoose.isValidObjectId(id)) throw notFound("Post not found");
+  await User.updateOne({ _id: req.userId, pinnedPost: id }, { $set: { pinnedPost: null } });
+  res.json({ pinned: false });
 }
 
 /** Toggles the current user's like. The unique index makes this safe under concurrent clicks. */
@@ -303,6 +363,7 @@ export async function listSaved(req: Request, res: Response) {
   const page = hasMore ? rows.slice(0, limit) : rows;
 
   const found = (await Post.find({ _id: { $in: page.map((b) => b.post) } })
+    .select(WITHOUT_PREMIUM)
     .populate("author", AUTHOR_FIELDS)
     .populate("community", COMMUNITY_FIELDS)
     .lean()) as unknown as PopulatedPost[];
@@ -318,25 +379,38 @@ export async function listSaved(req: Request, res: Response) {
   res.json(body);
 }
 
+/**
+ * One cursor-paginated page of a post's comments, oldest first, walking the
+ * { post: 1, _id: 1 } index. The cursor is the last id of the previous page.
+ */
 export async function listComments(req: Request, res: Response) {
   const id = param(req, "id");
+  const { cursor, limit } = (res.locals as { query: { cursor?: string; limit: number } }).query;
+  if (cursor && !mongoose.isValidObjectId(cursor)) throw badRequest("Invalid cursor");
   const hidden = await hiddenAuthorIds(req.userId!);
 
-  const comments = (await Comment.find({
+  const rows = (await Comment.find({
     post: id,
+    ...(cursor ? { _id: { $gt: cursor } } : {}),
     ...(hidden.length > 0 ? { author: { $nin: hidden } } : {}),
   })
     .sort({ _id: 1 })
-    .limit(200)
+    .limit(limit + 1)
     .populate("author", AUTHOR_FIELDS)
     .lean()) as unknown as PopulatedComment[];
-  res.json(comments.map(toCommentDTO));
+
+  const hasMore = rows.length > limit;
+  const comments = hasMore ? rows.slice(0, limit) : rows;
+  const body: Page<CommentDTO> = {
+    items: comments.map(toCommentDTO),
+    nextCursor: hasMore ? (comments[comments.length - 1]?._id.toString() ?? null) : null,
+  };
+  res.json(body);
 }
 
 export async function addComment(req: Request, res: Response) {
   const id = param(req, "id");
   const target = await Post.findById(id).select("author").lean();
-  const hidden = await hiddenAuthorIds(req.userId!);
   if (!target) throw notFound("Post not found");
   await assertNotBlockedBy(req.userId!, target.author);
 
@@ -344,10 +418,7 @@ export async function addComment(req: Request, res: Response) {
   await Post.updateOne({ _id: id }, { $inc: { commentCount: 1 } });
   await notify({ user: target.author, actor: req.userId!, type: "comment", post: id });
 
-  const comment = (await Comment.findById({
-    post: id,
-    ...(hidden.length > 0 ? { author: { $nin: hidden } } : {}),
-  })
+  const comment = (await Comment.findById(created._id)
     .populate("author", AUTHOR_FIELDS)
     .lean()) as unknown as PopulatedComment;
   res.status(201).json(toCommentDTO(comment));
@@ -369,6 +440,31 @@ export async function trackView(req: Request, res: Response) {
       { upsert: true },
     );
     if (result.upsertedCount > 0) await Post.updateOne({ _id: id }, { $inc: { viewCount: 1 } });
+  }
+  res.status(204).end();
+}
+
+/**
+ * The comment's author, the post's author and admins can delete a comment. The
+ * post's comment count drops by one in the same step and never goes below zero.
+ */
+export async function deleteComment(req: Request, res: Response) {
+  const id = param(req, "id");
+  const comment = await Comment.findById(id).select("post author").lean();
+  if (!comment) throw notFound("Comment not found");
+  const post = await Post.findById(comment.post).select("author").lean();
+  const allowed =
+    comment.author.toString() === req.userId ||
+    post?.author.toString() === req.userId ||
+    req.userRole === "admin";
+  if (!allowed) throw forbidden("You can only delete your own comments");
+  await Comment.deleteOne({ _id: comment._id });
+  if (post) {
+    // The count never goes below zero, even if it drifted.
+    await Post.updateOne(
+      { _id: post._id, commentCount: { $gt: 0 } },
+      { $inc: { commentCount: -1 } },
+    );
   }
   res.status(204).end();
 }
