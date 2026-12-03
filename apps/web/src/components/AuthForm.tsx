@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { ChangeEvent, FormEvent } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { loginSchema, registerSchema } from "@commune/shared";
+import { evaluatePasswordStrength } from "../lib/passwordStrength";
 import { useAuth } from "../store/auth";
 import GoogleButton, { GOOGLE_CLIENT_ID } from "./GoogleButton";
 
@@ -14,7 +15,23 @@ export default function AuthForm({ mode }: { mode: "login" | "register" }) {
   const [busy, setBusy] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
 
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [confirmTouched, setConfirmTouched] = useState(false);
+  const passwordsMatch = confirmPassword.length > 0 && fields.password === confirmPassword;
+  const confirmError =
+    confirmTouched && !passwordsMatch
+      ? confirmPassword.length === 0
+        ? "Confirm your password"
+        : "Passwords do not match"
+      : null;
+
   if (user) return <Navigate to="/" replace />;
+
+  const strength =
+    mode === "register" && fields.password.length > 0
+      ? evaluatePasswordStrength(fields.password)
+      : null;
 
   const set = (key: keyof typeof fields) => (e: ChangeEvent<HTMLInputElement>) =>
     setFields((f) => ({ ...f, [key]: e.target.value }));
@@ -22,6 +39,10 @@ export default function AuthForm({ mode }: { mode: "login" | "register" }) {
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (mode === "register" && !passwordsMatch) {
+      setConfirmTouched(true);
+      return;
+    }
     const parsed =
       mode === "login" ? loginSchema.safeParse(fields) : registerSchema.safeParse(fields);
     if (!parsed.success) {
@@ -116,11 +137,61 @@ export default function AuthForm({ mode }: { mode: "login" | "register" }) {
           </button>
         </span>
         {mode === "register" && (
-          <small id="password-hint" className="muted field-hint">
-            At least 8 characters.
-          </small>
+          <>
+            <small id="password-hint" className="muted field-hint">
+              At least 8 characters.
+            </small>
+            {strength && (
+              <div className="password-strength" aria-live="polite">
+                <div className="password-strength-track" aria-hidden="true">
+                  <span
+                    className={`password-strength-fill password-strength-${strength.level}`}
+                    style={{ width: `${(strength.score / 3) * 100}%` }}
+                  />
+                </div>
+                <small className="password-strength-text">
+                  Password strength: <strong>{strength.label}</strong>
+                  {strength.tip ? ` — ${strength.tip}` : ""}
+                </small>
+              </div>
+            )}
+          </>
         )}
       </label>
+      {mode === "register" && (
+        <label>
+          Confirm password
+          <span className="password-field">
+            <input
+              type={showConfirmPassword ? "text" : "password"}
+              value={confirmPassword}
+              onChange={(e) => {
+                setConfirmPassword(e.target.value);
+                setConfirmTouched(true);
+              }}
+              onBlur={() => setConfirmTouched(true)}
+              autoComplete="new-password"
+              aria-invalid={Boolean(confirmError)}
+              aria-describedby={confirmError ? "confirm-password-error" : undefined}
+            />
+            <button
+              type="button"
+              className="password-toggle"
+              onClick={() => setShowConfirmPassword((v) => !v)}
+              aria-label={showConfirmPassword ? "Hide confirm password" : "Show confirm password"}
+            >
+              {showConfirmPassword ? "Hide" : "Show"}
+            </button>
+          </span>
+          <span aria-live="polite">
+            {confirmError && (
+              <small id="confirm-password-error" className="error field-hint">
+                {confirmError}
+              </small>
+            )}
+          </span>
+        </label>
+      )}
       {notice && mode === "login" && (
         <p className="notice" role="status">
           {notice}
@@ -136,7 +207,12 @@ export default function AuthForm({ mode }: { mode: "login" | "register" }) {
           <Link to="/forgot-password">Forgot your password?</Link>
         </p>
       )}
-      <button type="submit" className="btn block" disabled={busy} aria-busy={busy}>
+      <button
+        type="submit"
+        className="btn block"
+        disabled={busy || (mode === "register" && !passwordsMatch)}
+        aria-busy={busy}
+      >
         {busy ? "Please wait…" : mode === "login" ? "Log in" : "Create account"}
       </button>
       {mode === "register" && (
