@@ -14,7 +14,9 @@ import {
   createCommentSchema,
   createCommunitySchema,
   createPostSchema,
+  commentListQuerySchema,
   followListQuerySchema,
+  memberListQuerySchema,
   updatePostSchema,
   updatePrivacySchema,
   createReportSchema,
@@ -176,6 +178,12 @@ router.get(
   validate(paginationSchema, "query"),
   asyncHandler(publicApi.listPosts),
 );
+router.get(
+  "/public/posts/trending",
+  publicLimiter,
+  validate(paginationSchema, "query"),
+  asyncHandler(publicApi.listTrendingPosts),
+);
 
 // Link previews for chat apps and social sites (the web host sends bots here).
 router.get("/share/post/:id", publicLimiter, asyncHandler(share.postPreview));
@@ -325,6 +333,12 @@ router.get(
   validate(paginationSchema, "query"),
   asyncHandler(communities.posts),
 );
+router.get(
+  "/communities/:slug/members",
+  requireAuth,
+  validate(memberListQuerySchema, "query"),
+  asyncHandler(communities.members),
+);
 router.post("/communities/:slug/join", requireAuth, requireActive, asyncHandler(communities.join));
 router.delete(
   "/communities/:slug/join",
@@ -364,6 +378,8 @@ router.patch(
   asyncHandler(posts.updatePost),
 );
 router.delete("/posts/:id", requireAuth, requireActive, asyncHandler(posts.deletePost));
+router.put("/posts/:id/pin", requireAuth, requireActive, asyncHandler(posts.pinPost));
+router.delete("/posts/:id/pin", requireAuth, requireActive, asyncHandler(posts.unpinPost));
 router.post("/posts/:id/like", requireAuth, requireActive, asyncHandler(posts.toggleLike));
 router.post("/posts/:id/bookmark", requireAuth, requireActive, asyncHandler(posts.toggleBookmark));
 router.post(
@@ -375,7 +391,12 @@ router.post(
   asyncHandler(payments.checkout),
 );
 router.post("/posts/:id/view", requireAuth, viewLimiter, asyncHandler(posts.trackView));
-router.get("/posts/:id/comments", requireAuth, asyncHandler(posts.listComments));
+router.get(
+  "/posts/:id/comments",
+  requireAuth,
+  validate(commentListQuerySchema, "query"),
+  asyncHandler(posts.listComments),
+);
 router.post(
   "/posts/:id/comments",
   requireAuth,
@@ -496,3 +517,4 @@ router.delete(
   requireActive,
   asyncHandler(blocks.remove),
 );
+router.delete("/comments/:id", requireAuth, requireActive, asyncHandler(posts.deleteComment));

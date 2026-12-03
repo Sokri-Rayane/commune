@@ -41,6 +41,9 @@ export interface PopulatedPost {
   _id: Types.ObjectId;
   content: string;
   imageUrl?: string | null;
+  imageWidth?: number | null;
+  imageHeight?: number | null;
+  imageAlt?: string | null;
   priceCents?: number | null;
   premiumContent?: string | null;
   community?: { slug: string; name: string } | null;
@@ -130,6 +133,7 @@ export function toPostDTO(
   likedByMe: boolean,
   unlocked: boolean,
   bookmarkedByMe = false,
+  pinned = false,
 ): PostDTO {
   const paid = p.priceCents != null;
   const locked = paid && !unlocked;
@@ -137,6 +141,9 @@ export function toPostDTO(
     id: p._id.toString(),
     content: p.content,
     imageUrl: p.imageUrl ?? null,
+    imageWidth: p.imageUrl ? (p.imageWidth ?? null) : null,
+    imageHeight: p.imageUrl ? (p.imageHeight ?? null) : null,
+    imageAlt: p.imageUrl ? (p.imageAlt ?? null) : null,
     author: toAuthor(p.author),
     likeCount: p.likeCount,
     commentCount: p.commentCount,
@@ -148,6 +155,7 @@ export function toPostDTO(
     premiumContent: paid && !locked ? (p.premiumContent ?? "") : null,
     createdAt: p.createdAt.toISOString(),
     editedAt: p.editedAt ? p.editedAt.toISOString() : null,
+    ...(pinned ? { pinned: true } : {}),
   };
 }
 

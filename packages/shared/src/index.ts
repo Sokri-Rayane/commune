@@ -78,10 +78,24 @@ export const communityListSchema = z.object({
 export const MIN_PRICE_CENTS = 100;
 export const MAX_PRICE_CENTS = 50000;
 export const MAX_PREMIUM_LENGTH = 5000;
+export const BIO_MAX_LENGTH = 160;
 
 /** Free accounts can write 500 characters per post; Commune Plus members 2000. */
 export const FREE_POST_LENGTH = 500;
 export const PLUS_POST_LENGTH = 2000;
+
+/** Pixel size of an attached image, measured in the browser so feeds can reserve its space. */
+export const imageDimensionSchema = z.number().int().min(1).max(20000);
+
+/** Most characters an image description may have. */
+export const IMAGE_ALT_LENGTH = 300;
+
+/** What an image shows, for screen readers. Trimmed; blank means no description (null). */
+export const imageAltSchema = z
+  .string()
+  .trim()
+  .max(IMAGE_ALT_LENGTH, `Keep the image description under ${IMAGE_ALT_LENGTH} characters`)
+  .transform((v) => (v === "" ? null : v));
 
 export const createPostSchema = z
   .object({
@@ -89,6 +103,9 @@ export const createPostSchema = z
     // accounts is enforced on the server, because it depends on the account's plan.
     content: z.string().trim().max(PLUS_POST_LENGTH),
     imageUrl: uploadUrlSchema.nullish(),
+    imageWidth: imageDimensionSchema.nullish(),
+    imageHeight: imageDimensionSchema.nullish(),
+    imageAlt: imageAltSchema.nullish(),
     // Setting a price makes the post paid: premiumContent is shown only after purchase.
     // Slug of a community the author belongs to; the post then appears in that community.
     community: communitySlugSchema.nullish(),
@@ -120,7 +137,7 @@ export const createCommentSchema = z.object({
 });
 
 export const updateProfileSchema = z.object({
-  bio: z.string().trim().max(160).optional(),
+  bio: z.string().trim().max(BIO_MAX_LENGTH).optional(),
   avatarUrl: uploadUrlSchema.nullable().optional(),
 });
 
@@ -137,6 +154,9 @@ export const paginationSchema = z.object({
 
 /** GET /users/:username/followers and /following: a page of people, newest first. */
 export const followListQuerySchema = paginationSchema.omit({ feed: true });
+
+/** GET /posts/:id/comments: a page of comments, oldest first. */
+export const commentListQuerySchema = paginationSchema.omit({ feed: true });
 
 // ---- Moderation ----
 
@@ -189,8 +209,11 @@ export const sendMessageSchema = z.object({
   text: z.string().trim().min(1, "Write a message").max(MESSAGE_MAX_LENGTH),
 });
 export const messagesQuerySchema = z.object({
-  /** ISO timestamp of the oldest message already loaded; returns older ones. */
-  cursor: z.string().datetime().optional(),
+  /**
+   * Id of the oldest message already loaded; returns older ones. An ISO timestamp is still
+   * accepted from clients that loaded their cursor before ids were used.
+   */
+  cursor: z.union([z.string().regex(/^[a-f0-9]{24}$/i), z.string().datetime()]).optional(),
   limit: z.coerce.number().int().min(1).max(50).default(30),
 });
 
@@ -252,6 +275,8 @@ export type VerifyEmailInput = z.infer<typeof verifyEmailSchema>;
 /** Editing a post changes its text only: the image, the price and any paid content stay as they were. */
 export const updatePostSchema = z.object({
   content: z.string().trim().max(PLUS_POST_LENGTH),
+  // Left out: the description stays as it is. Blank or null: removed.
+  imageAlt: imageAltSchema.nullish(),
 });
 
 export type UpdatePostInput = z.infer<typeof updatePostSchema>;
@@ -297,6 +322,11 @@ export interface PostDTO {
   id: string;
   content: string;
   imageUrl: string | null;
+  /** Size of the image in pixels when it was measured on upload; older posts have none. */
+  imageWidth?: number | null;
+  imageHeight?: number | null;
+  /** The author's description of the image, for screen readers; null when not given. */
+  imageAlt?: string | null;
   author: AuthorDTO;
   likeCount: number;
   commentCount: number;
@@ -314,6 +344,8 @@ export interface PostDTO {
   createdAt: string;
   /** When the author last changed the text, or null if it was never edited. */
   editedAt: string | null;
+  /** True on the author's profile for the post they pinned to the top. */
+  pinned?: boolean;
 }
 
 export interface UserSummaryDTO {
@@ -499,6 +531,7 @@ export interface ErrorEventDTO {
   message: string;
   route: string;
   status: number | null;
+  requestId?: string | null;
   stack: string;
   count: number;
   firstSeen: string;
@@ -578,4 +611,12 @@ export interface PushStatus {
   enabled: boolean;
   publicKey: string | null;
   preferences: PushPreferences;
+}
+/** GET /communities/:slug/members: a page of members, owner first, newest first. */
+export const memberListQuerySchema = paginationSchema.omit({ feed: true });
+
+/** A member of a community, as seen by the signed-in viewer. */
+export interface CommunityMemberDTO extends FollowListItemDTO {
+  /** "owner" for the creator, "member" for everyone else. */
+  role: "owner" | "member";
 }

@@ -1,5 +1,30 @@
 # Architecture
 
+## System diagram
+
+```mermaid
+flowchart LR
+    Web["Web app<br/>apps/web"]
+    API["API<br/>apps/api"]
+    RT["Realtime server<br/>apps/realtime - Socket.IO"]
+    DB[(MongoDB)]
+    Cloud["Cloudinary"]
+    Resend["Resend"]
+    Lemon["Lemon Squeezy"]
+    Web -->|"REST /api"| API
+    Web -->|"WebSocket"| RT
+    API --> DB
+    API --> Cloud
+    API --> Resend
+    API --> Lemon
+    API -->|"POST /internal/emit"| RT
+    RT -->|"membership check"| API
+```
+
+**How a request travels:** the web app calls the API over REST (`/api`); the API validates the request, reads or writes MongoDB, and uses Cloudinary, Resend and Lemon Squeezy.
+
+**How a live message travels:** the browser sends a message to the API over REST; the API saves it in MongoDB, then pushes it to the realtime server (`POST /internal/emit`); the realtime server delivers it over WebSocket. See `docs/REALTIME.md`.
+
 ## Overview
 
 Commune is an npm-workspaces monorepo with three packages:
@@ -49,8 +74,15 @@ Commune is an npm-workspaces monorepo with three packages:
 | GET    | /api/posts/:id            | yes  | Single post               |
 | DELETE | /api/posts/:id            | yes  | Delete own post           |
 | POST   | /api/posts/:id/like       | yes  | Toggle like               |
-| GET    | /api/posts/:id/comments   | yes  | List comments             |
+| GET    | /api/posts/:id/comments?cursor&limit | yes | Cursor-paginated comments |
 | POST   | /api/posts/:id/comments   | yes  | Add comment               |
+### Trending posts
+
+`GET /api/public/posts/trending` returns the free posts from the last 24 hours, highest
+score first. The score is `(likeCount + 2 * commentCount) / (1 + ageInHours)`, so a comment
+counts twice as much as a like and older posts decay. Paid posts and posts from suspended
+accounts are excluded, `Post.createdAt` is indexed for the 24-hour window, and the
+response is cached for 60 seconds (`Cache-Control: public, max-age=60`).
 
 ## Data model
 
