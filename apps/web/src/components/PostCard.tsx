@@ -1,7 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, MouseEvent } from "react";
 import { Link } from "react-router-dom";
-import { FREE_POST_LENGTH, PLUS_POST_LENGTH, type PostDTO } from "@commune/shared";
+import {
+  FREE_POST_LENGTH,
+  IMAGE_ALT_LENGTH,
+  PLUS_POST_LENGTH,
+  type PostDTO,
+} from "@commune/shared";
 import { useAuth } from "../store/auth";
 import RichText from "./RichText";
 import {
@@ -52,6 +57,7 @@ export default function PostCard({
   const bookmark = useToggleBookmark();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(post.content);
+  const [altDraft, setAltDraft] = useState(post.imageAlt ?? "");
   const cardRef = useRef<HTMLElement>(null);
   const restoreEditFocus = useRef(false);
   const [reporting, setReporting] = useState(false);
@@ -79,6 +85,7 @@ export default function PostCard({
 
   const startEdit = () => {
     setDraft(post.content);
+    setAltDraft(post.imageAlt ?? "");
     update.reset();
     setEditing(true);
   };
@@ -88,9 +95,14 @@ export default function PostCard({
   };
   const save = () => {
     const next = draft.trim();
+    const nextAlt = altDraft.trim();
+    const altChanged = Boolean(post.imageUrl) && nextAlt !== (post.imageAlt ?? "");
     if (update.isPending) return;
-    if (next === post.content) return closeEdit();
-    update.mutate({ id: post.id, content: next }, { onSuccess: closeEdit });
+    if (next === post.content && !altChanged) return closeEdit();
+    update.mutate(
+      { id: post.id, content: next, ...(altChanged ? { imageAlt: nextAlt } : {}) },
+      { onSuccess: closeEdit },
+    );
   };
 
   const postPath = `/posts/${post.id}`;
@@ -261,6 +273,18 @@ export default function PostCard({
             autoFocus
           />
           {/* eslint-enable jsx-a11y-x/no-autofocus */}
+          {post.imageUrl && (
+            <label className="image-alt-field">
+              <span>Describe this image</span>
+              <input
+                className="input"
+                value={altDraft}
+                onChange={(e) => setAltDraft(e.target.value)}
+                maxLength={IMAGE_ALT_LENGTH}
+                placeholder="What does it show? Read aloud by screen readers."
+              />
+            </label>
+          )}
           <div className="post-edit-bar">
             <span
               className={`muted small${draft.length >= max ? " at-limit" : ""}`}
@@ -342,7 +366,7 @@ export default function PostCard({
           {viewing && (
             <ImageViewer
               src={assetUrl(post.imageUrl) ?? ""}
-              alt={`Post by @${post.author.username}`}
+              alt={post.imageAlt || `Post by @${post.author.username}`}
               caption={`@${post.author.username}`}
               onClose={() => setViewing(false)}
             />
