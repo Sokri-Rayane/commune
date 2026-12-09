@@ -641,6 +641,7 @@ export const API_ERROR_CODES = [
   "INTERNAL",
   "BAD_GATEWAY",
   "SERVICE_UNAVAILABLE",
+  "DATABASE_UNAVAILABLE",
 ] as const;
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];
 

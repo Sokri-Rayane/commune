@@ -50,6 +50,7 @@ info:
     | `INTERNAL` | 500 | Something went wrong on the server. |
     | `BAD_GATEWAY` | 502 | A service the API depends on did not answer. |
     | `SERVICE_UNAVAILABLE` | 503 | A feature is not available right now. |
+    | `DATABASE_UNAVAILABLE` | 503 | The database cannot be reached. The answer is immediate and carries `Retry-After`; try again after that many seconds. |
 
     ## Rate limits
 

@@ -3,6 +3,7 @@ import type { ApiErrorBody, ApiErrorCode } from "@commune/shared";
 import { logger } from "../config/logger.js";
 import { recordError } from "../services/errorTracker.js";
 import { AppError } from "../utils/errors.js";
+import { DATABASE_RETRY_AFTER, databaseUnavailable, isDatabaseUnreachable } from "./database.js";
 import { validRequestId } from "../utils/requestId.js";
 
 /**
@@ -29,6 +30,20 @@ export const notFoundHandler: RequestHandler = (req, res) => {
 
 export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
   const requestId = validRequestId(req.id);
+  // The database cannot be reached: answer at once with a stable code and when to retry. Not
+  // recorded in the error tracker, which is stored in that same database.
+  if (
+    isDatabaseUnreachable(err) ||
+    (err instanceof AppError && err.code === "DATABASE_UNAVAILABLE")
+  ) {
+    (req.log ?? logger).warn(
+      { err: (err as Error).name, ...(requestId ? { requestId } : {}) },
+      "Database unavailable",
+    );
+    const unavailable = databaseUnavailable();
+    res.set("Retry-After", String(DATABASE_RETRY_AFTER));
+    return res.status(503).json(errorBody(req, unavailable.message, unavailable.code));
+  }
   if (err instanceof AppError) {
     if (err.status >= 500) {
       (req.log ?? logger).error({ err, ...(requestId ? { requestId } : {}) }, "Server error");

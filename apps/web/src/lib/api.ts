@@ -112,6 +112,8 @@ export class ApiError extends Error {
   constructor(
     public status: number,
     message: string,
+    /** The API's stable error code (`DATABASE_UNAVAILABLE`, `RATE_LIMITED`...), when it sent one. */
+    public code?: string,
   ) {
     super(message);
   }
@@ -163,7 +165,7 @@ export async function api<T>(
   }
 
   if (!res.ok) {
-    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    const data = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
     // Hosting platforms answer some failures (too large, overloaded) with a plain page, not our JSON.
     const fallback =
       res.status === 413
@@ -173,7 +175,7 @@ export async function api<T>(
           : res.status >= 500
             ? "The server had a problem. Try again in a moment."
             : "Something went wrong";
-    throw new ApiError(res.status, data.error ?? fallback);
+    throw new ApiError(res.status, data.error ?? fallback, data.code);
   }
   return res.status === 204 ? (undefined as T) : ((await res.json()) as T);
 }
